@@ -12,6 +12,7 @@ services:
     project: ./app
     language: py
     host: containerapp
+    resourceName: ${AZURE_CONTAINER_APP_NAME}
     docker:
       remoteBuild: true
   diy-baseline:
