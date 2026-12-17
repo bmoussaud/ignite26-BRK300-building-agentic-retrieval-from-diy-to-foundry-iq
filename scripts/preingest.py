@@ -422,6 +422,7 @@ def ingest_corpora(
     storage_resource_id: str,
     foundry_endpoint: str,
 ) -> dict[str, Any]:
+    print(f"Starting ingestion for corpus {COCOARYNTH_CORPUS.directory}")
     result = ingest_corpus(
         service,
         blob_service.get_container_client(COCOARYNTH_CORPUS.container_name),
@@ -429,6 +430,7 @@ def ingest_corpora(
         foundry_endpoint,
         COCOARYNTH_CORPUS,
     )
+    print(f"Ingestion result for corpus {COCOARYNTH_CORPUS.directory}: {result}")
     service.create_knowledge_base()
     return result
 
@@ -462,6 +464,7 @@ def main() -> None:
         credential=credential,
     )
     try:
+        print(f"Starting ingestion with retry {os.environ["AZURE_STORAGE_ACCOUNT_ID"]} with {os.environ["AZURE_AI_FOUNDRY_ENDPOINT"].rstrip("/")}")
         result = ingest_with_retry(
             lambda: ingest_corpora(
                 service,
