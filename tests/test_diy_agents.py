@@ -5,9 +5,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx2
-from azure.core.exceptions import ResourceNotFoundError
+from azure.core.exceptions import ClientAuthenticationError, ResourceNotFoundError
 from fastapi import HTTPException
 
+from app.agent_clients import FoundryAgentClient, FoundryAgentError, LocalAgentClient
 from app.diy_agents import (
     DIY_STEPS,
     DIY_STEPS_BY_NAME,
@@ -114,10 +115,10 @@ class AskTests(unittest.TestCase):
             return original(*args, transport=httpx2.MockTransport(refuse), **kwargs)
 
         with (
-            patch("app.diy_agents.httpx2.AsyncClient", side_effect=client_with_transport),
+            patch("app.agent_clients.httpx2.AsyncClient", side_effect=client_with_transport),
             self.assertRaises(DiyAgentUnavailableError),
         ):
-            asyncio.run(ask(DIY_STEPS[0], "Which origin won?"))
+            asyncio.run(ask(LocalAgentClient(), DIY_STEPS[0], "Which origin won?"))
 
     def test_posts_question_to_the_step_port(self) -> None:
         requests: list[httpx2.Request] = []
@@ -132,8 +133,8 @@ class AskTests(unittest.TestCase):
             return original(*args, transport=httpx2.MockTransport(respond), **kwargs)
 
         step = DIY_STEPS_BY_NAME["diy-reflection"]
-        with patch("app.diy_agents.httpx2.AsyncClient", side_effect=client_with_transport):
-            result = asyncio.run(ask(step, "Which farms grew the cacao?"))
+        with patch("app.agent_clients.httpx2.AsyncClient", side_effect=client_with_transport):
+            result = asyncio.run(ask(LocalAgentClient(), step, "Which farms grew the cacao?"))
 
         self.assertEqual(f"http://127.0.0.1:{step.port}/responses", str(requests[0].url))
         self.assertEqual({"input": "Which farms grew the cacao?"}, json.loads(requests[0].content))
@@ -150,10 +151,10 @@ class AskTests(unittest.TestCase):
             return original(*args, transport=httpx2.MockTransport(lambda _: httpx2.Response(200, json=failed)), **kwargs)
 
         with (
-            patch("app.diy_agents.httpx2.AsyncClient", side_effect=client_with_transport),
+            patch("app.agent_clients.httpx2.AsyncClient", side_effect=client_with_transport),
             self.assertRaisesRegex(DiyAgentFailedError, "diy-baseline failed: Error code: 401"),
         ):
-            asyncio.run(ask(DIY_STEPS[0], "Which origin won?"))
+            asyncio.run(ask(LocalAgentClient(), DIY_STEPS[0], "Which origin won?"))
 
     def test_tool_error_raises_instead_of_returning_an_answer(self) -> None:
         response = {
@@ -170,12 +171,48 @@ class AskTests(unittest.TestCase):
             return original(*args, transport=httpx2.MockTransport(lambda _: httpx2.Response(200, json=response)), **kwargs)
 
         with (
-            patch("app.diy_agents.httpx2.AsyncClient", side_effect=client_with_transport),
+            patch("app.agent_clients.httpx2.AsyncClient", side_effect=client_with_transport),
             self.assertRaisesRegex(
                 DiyAgentFailedError, r"diy-baseline failed: search_knowledge raised an exception \(Error: Function failed\.\)"
             ),
         ):
-            asyncio.run(ask(DIY_STEPS[0], "Which origin won?"))
+            asyncio.run(ask(LocalAgentClient(), DIY_STEPS[0], "Which origin won?"))
+
+
+class FoundryAgentTests(unittest.TestCase):
+    def setUp(self) -> None:
+        with patch("app.agent_clients.AIProjectClient") as project:
+            self.client = FoundryAgentClient("https://example.test/api/projects/demo", Mock())
+            self.project = project.return_value
+
+    def test_invokes_selected_agent_without_history_and_keeps_tool_output(self) -> None:
+        responses = self.project.get_openai_client.return_value.__enter__.return_value.responses
+        responses.create.return_value.model_dump.return_value = AGENT_RESPONSE
+        result = asyncio.run(ask(self.client, DIY_STEPS[1], "Which origin won?"))
+        self.assertEqual(self.project.get_openai_client.call_args.kwargs["agent_name"], "diy-query-planning")
+        responses.create.assert_called_once_with(input="Which origin won?")
+        self.assertEqual(result["toolCalls"][0]["activity"][0]["elapsed_ms"], 1200)
+        self.assertEqual(result["toolCalls"][0]["evidence"][0]["content"], "Madagascar")
+        self.assertEqual(result["agentUsage"]["inputTokens"], 3300)
+
+    def test_caches_only_enabled_active_deployments(self) -> None:
+        self.project.agents.list.return_value = [
+            SimpleNamespace(name=name, state=state, versions=SimpleNamespace(latest={"status": status}))
+            for name, state, status in [
+                ("diy-baseline", "enabled", "active"),
+                ("diy-reflection", "disabled", "active"),
+                ("diy-query-planning", "enabled", "failed"),
+            ]
+        ]
+        self.assertEqual(asyncio.run(self.client.running_steps()), {"diy-baseline"})
+        self.assertEqual(asyncio.run(self.client.running_steps()), {"diy-baseline"})
+        self.project.agents.list.assert_called_once()
+
+    def test_access_failure_is_not_a_local_startup_error(self) -> None:
+        self.project.get_openai_client.side_effect = ClientAuthenticationError("sensitive diagnostic")
+        with self.assertRaisesRegex(FoundryAgentError, "Foundry project permissions") as caught:
+            asyncio.run(ask(self.client, DIY_STEPS[0], "Which origin won?"))
+        self.assertNotIn("sensitive diagnostic", str(caught.exception))
 
 
 class DiyRouteTests(unittest.TestCase):
@@ -189,7 +226,7 @@ class DiyRouteTests(unittest.TestCase):
 
     def test_unknown_step_returns_404(self) -> None:
         with self.assertRaises(HTTPException) as context:
-            asyncio.run(diy_ask(DiyAskRequest(step="diy-unknown", question="Which origin won?")))
+            asyncio.run(diy_ask(DiyAskRequest(step="diy-unknown", question="Which origin won?"), Mock()))
 
         self.assertEqual(404, context.exception.status_code)
 
@@ -197,10 +234,11 @@ class DiyRouteTests(unittest.TestCase):
     def test_ask_route_calls_the_selected_step(self, ask_agent: AsyncMock) -> None:
         ask_agent.return_value = {"answer": "ok"}
 
-        result = asyncio.run(diy_ask(DiyAskRequest(step="diy-baseline", question="Which origin won?")))
+        request = Mock()
+        result = asyncio.run(diy_ask(DiyAskRequest(step="diy-baseline", question="Which origin won?"), request))
 
         self.assertEqual({"answer": "ok"}, result)
-        ask_agent.assert_awaited_once_with(DIY_STEPS_BY_NAME["diy-baseline"], "Which origin won?")
+        ask_agent.assert_awaited_once_with(request.app.state.agent_client, DIY_STEPS_BY_NAME["diy-baseline"], "Which origin won?")
 
     def test_unavailable_agent_explains_how_to_start_it(self) -> None:
         response = asyncio.run(

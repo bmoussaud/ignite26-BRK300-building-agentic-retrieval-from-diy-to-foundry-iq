@@ -37,6 +37,16 @@ This repository contains everything shown in the session:
 > [!IMPORTANT]
 > The resources created by `azd up` incur costs as soon as they're provisioned. Run `azd down` when you're done to delete them.
 
+The portal runs on [Azure Container Apps Express](https://learn.microsoft.com/en-us/azure/container-apps/express-overview#region-availability). Choose a supported region for `AZURE_LOCATION`. The portal scales to zero when idle. If you previously deployed the standard Container App, the Express deployment creates a new app with a new URL and leaves the old resources running.
+
+#### VS Code Dev Container
+
+With Docker and the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers), open a fresh clone in VS Code and run **Dev Containers: Reopen in Container**. Use a separate clone if you already have host `.venv` folders: the container creates Linux environments in the same locations.
+
+The container includes Python 3.12, Git, `uv`, `azd` with `azure.ai.agents`, the portal and all seven agent environments, and Playwright Chromium. Both `pip` and `uv` use the [Microsoft Package Feed Proxy](https://packagefeedproxy.microsoft.io/pypi/simple), including for the `postprovision` hook. The proxy must be reachable from Docker.
+
+Wait for setup to finish, then run step 2 in the container terminal. Nothing is provisioned automatically. Skip step 3 and the `uv venv && uv pip install uv` line in step 4. The portal port (8000) is forwarded to your host.
+
 #### Steps
 
 1. Clone this repository and open it in a terminal.
@@ -82,6 +92,17 @@ This repository contains everything shown in the session:
     ```
 
 The Foundry IQ agents call knowledge bases that use Microsoft Retriever 1, which needs a search service in a supported region with paid Knowledge Retrieval. The infrastructure creates a Serverless search service in West Central US by default, separate from the models' region; to use another region or a dedicated tier, run `azd env set AZURE_SEARCH_LOCATION <region>` or `azd env set AZURE_SEARCH_SKU standard` before `azd provision`. To point them at your own service and knowledge base, set `FOUNDRY_IQ_KB_ENDPOINT`, `FOUNDRY_IQ_KB_API_KEY`, and `FOUNDRY_IQ_KNOWLEDGE_BASE` before starting the agents. See [AGENTS.md](AGENTS.md) for details and for running the tests.
+
+### Portal agent mode
+
+`DIY_AGENT_MODE=auto` (default) uses local agents in development and Microsoft Foundry hosted agents when `RUNNING_IN_PRODUCTION=true` (Container Apps). The badge on `/diy-agents` identifies the target. There is no automatic failover.
+
+- `local`: start `python -m scripts.run_diy_agents`. The portal calls `DIY_AGENT_HOST` (default `http://127.0.0.1`) on ports 8091–8097.
+- `foundry`: skip the local agents. To use deployed agents from a local portal, set `$env:DIY_AGENT_MODE="foundry"` in PowerShell before starting Uvicorn. The portal uses the selected azd environment's `AZURE_AI_PROJECT_ENDPOINT` and azd identity, or the app's managed identity in Container Apps. Agent names must match the services in `azure.yaml`. Each question starts a fresh request and can incur charges.
+
+The portal identity needs Foundry User on the project. The agents' own identities need Search Index Data Reader on the Foundry IQ service. The two knowledge base agents also use Reader on that service to load the definition. Only the complexity classifier gets Foundry User on the **account** for Decision-1. This broader role includes key access; use a dedicated demo account.
+
+On a new deployment, agent identity IDs are available in azd **after** deploying the agents. Reapply the infrastructure with these IDs to grant access (the full `azd provision` hook also rebuilds the index), or deploy only `infra/agent-access.bicep` with the service, account and project names and the principal IDs grouped as in `infra/main.parameters.json`. Deployment status is cached for up to 60 seconds; an active agent can still fail to access its data.
 
 ### 🎯 Learning outcomes
 

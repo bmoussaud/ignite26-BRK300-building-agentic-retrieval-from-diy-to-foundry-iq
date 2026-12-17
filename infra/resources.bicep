@@ -6,6 +6,9 @@ param tags object
 param searchSku string
 param searchLocation string = location
 param principalId string
+param indexAgentPrincipalIds string[] = []
+param kbAgentPrincipalIds string[] = []
+param routerPrincipalId string = ''
 @description('Deploy the portal as a Container App, with its user-assigned identity. Local demos don\'t need it.')
 param deployWebApp bool = true
 
@@ -62,11 +65,12 @@ resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2022-10-01' = {
   }
 }
 
-resource containerEnvironment 'Microsoft.App/managedEnvironments@2024-03-01' = {
-  name: 'cae-${resourceToken}'
+resource containerEnvironment 'Microsoft.App/managedEnvironments@2026-07-01' = if (deployWebApp) {
+  name: 'cae-express-${resourceToken}'
   location: location
   tags: tags
   properties: {
+    environmentMode: 'Express'
     appLogsConfiguration: {
       destination: 'log-analytics'
       logAnalyticsConfiguration: {
@@ -274,6 +278,19 @@ resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2025-01-01'
   }
 }
 
+module agentAccess './agent-access.bicep' = {
+  name: 'agent-access'
+  params: {
+    searchName: search.name
+    accountName: aiAccount.name
+    projectName: aiAccount::project.name
+    appPrincipalId: deployWebApp ? appIdentity!.properties.principalId : ''
+    indexAgentPrincipalIds: indexAgentPrincipalIds
+    kbAgentPrincipalIds: kbAgentPrincipalIds
+    routerPrincipalId: routerPrincipalId
+  }
+}
+
 resource appSearchServiceContributor 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (deployWebApp) {
   scope: search
   name: guid(search.id, appIdentity.id, searchServiceContributorRoleId)
@@ -361,8 +378,8 @@ resource appRegistryPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = 
   }
 }
 
-resource web 'Microsoft.App/containerApps@2024-03-01' = if (deployWebApp) {
-  name: 'ca-kb-${resourceToken}'
+resource web 'Microsoft.App/containerApps@2026-07-01' = if (deployWebApp) {
+  name: 'ca-kb-express-${resourceToken}'
   location: location
   tags: union(tags, {
     'azd-service-name': 'web'
@@ -374,13 +391,13 @@ resource web 'Microsoft.App/containerApps@2024-03-01' = if (deployWebApp) {
     }
   }
   properties: {
-    managedEnvironmentId: containerEnvironment.id
+    environmentId: containerEnvironment.id
     configuration: {
       activeRevisionsMode: 'Single'
       ingress: {
         external: true
         targetPort: 8000
-        transport: 'auto'
+        transport: 'http'
         allowInsecure: false
       }
       registries: [
@@ -407,6 +424,14 @@ resource web 'Microsoft.App/containerApps@2024-03-01' = if (deployWebApp) {
             {
               name: 'AZURE_CLIENT_ID'
               value: appIdentity!.properties.clientId
+            }
+            {
+              name: 'DIY_AGENT_MODE'
+              value: 'auto'
+            }
+            {
+              name: 'AZURE_AI_PROJECT_ENDPOINT'
+              value: aiAccount::project.properties.endpoints['AI Foundry API']
             }
             {
               name: 'FOUNDRY_IQ_SEARCH_ENDPOINT'

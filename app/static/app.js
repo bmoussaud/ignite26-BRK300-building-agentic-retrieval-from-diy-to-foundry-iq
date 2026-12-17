@@ -715,7 +715,7 @@ function renderDiyResult(container, result) {
   container.replaceChildren(answer, activitySection, evidenceSection);
 }
 
-const diyState = { steps: [], selected: null, autorun: false };
+const diyState = { steps: [], selected: null, autorun: false, mode: null };
 
 // The DIY page URL carries ?agent=...&question=... so each demo can live in its own browser tab.
 // Demo links add &run=1 to ask the question as soon as the tab loads.
@@ -764,6 +764,13 @@ function selectDiyStep(name) {
   diyState.selected = name;
   $("#diy-agent").value = name;
   $("#diy-capability").textContent = step.capability;
+  const hosted = diyState.mode === "foundry";
+  $("#diy-mode").hidden = false;
+  $("#diy-mode").textContent = hosted ? `Foundry · ${step.name}` : `Local · port ${step.port}`;
+  $("#diy-hint p").textContent = hosted
+    ? "No active deployment found for this agent. Check its status in Foundry. Status refreshes every minute."
+    : "This agent isn't running. Start the agents from the repository root:";
+  $("#diy-hint code").hidden = hosted;
   $("#diy-hint").hidden = step.running;
   const question = $("#diy-question");
   if (!question.value.trim()) question.value = step.examples[0]?.question || "";
@@ -789,9 +796,11 @@ async function loadDiySteps() {
   const select = $("#diy-agent");
   try {
     const result = await api("/api/diy/agents");
+    diyState.mode = result.mode;
     diyState.steps = result.steps;
     select.replaceChildren(...result.steps.map((step, index) => {
-      const label = `${index + 1} · ${step.title}${step.running ? "" : " (not running)"}`;
+      const unavailable = result.mode === "foundry" ? " (not deployed or inactive)" : " (not running)";
+      const label = `${index + 1} · ${step.title}${step.running ? "" : unavailable}`;
       return new Option(label, step.name);
     }));
     renderDemoList(result.demos || []);

@@ -105,7 +105,7 @@ The portal's **DIY agentic retrieval** page (`/diy-agents`) asks any step a ques
 
 Each step listens on its own port (8091–8097), so all seven can run at once. Pass step names to start only some of them, for example `.venv/bin/python -m scripts.run_diy_agents diy-baseline diy-reflection`. The script creates a missing step `.venv`, prints only each agent's activity log, startup, and error lines, and stops every agent on Ctrl+C. The step list, ports, and example questions live in `app/diy_agents.py`; add new steps there too. Each step has one or two examples with short labels such as "Succeeds: tasting panel winner" or "Fails: Madagascar estate delay".
 
-The page has an agent dropdown, the question, and **Ask agent**. Its URL tracks the selected agent and question as `?agent=<step-name>&question=<text>`. The **Demos** page (`/demos`) links to each step's example questions. The DIY page only reaches agents running on the same machine as the portal, so it doesn't work in the deployed portal.
+The page has an agent dropdown, the question, and **Ask agent**. Its URL tracks the selected agent and question as `?agent=<step-name>&question=<text>`. The **Demos** page (`/demos`) links to each step's example questions. `DIY_AGENT_MODE=auto` uses local agents in development and Foundry hosted agents in Container Apps. Set `DIY_AGENT_MODE=foundry` locally to invoke deployed agents using `AZURE_AI_PROJECT_ENDPOINT` and the azd identity, or `local` to force local agents. See [portal agent mode](README.md#portal-agent-mode) for permissions.
 
 The Foundry IQ agents are the same agent as the DIY steps, but `search_knowledge` makes one call to Foundry IQ:
 

@@ -24,6 +24,11 @@ param searchLocation string = 'westcentralus'
 @description('Principal that provisions resources and runs ingestion. Passing it explicitly lets azd redeploy role assignments when the deploying identity changes.')
 param principalId string = ''
 
+@description('Hosted agent identities populated by azd after the agents are deployed.')
+param indexAgentPrincipalIds string[] = []
+param kbAgentPrincipalIds string[] = []
+param routerPrincipalId string = ''
+
 @description('Deploy the portal as a Container App. Set DEPLOY_WEB_APP=false to provision only what the local demos need.')
 param deployWebApp bool = true
 
@@ -43,6 +48,9 @@ module resources './resources.bicep' = {
     environmentName: environmentName
     location: location
     principalId: empty(principalId) ? deployer().objectId : principalId
+    indexAgentPrincipalIds: indexAgentPrincipalIds
+    kbAgentPrincipalIds: kbAgentPrincipalIds
+    routerPrincipalId: routerPrincipalId
     searchSku: searchSku
     searchLocation: searchLocation
     deployWebApp: deployWebApp

@@ -89,11 +89,11 @@
 
         <div id="diy-agents" class="panel">
           <form id="diy-form" class="diy-form">
-            <label for="diy-agent">Agent</label>
+            <div><label for="diy-agent">Agent</label> <span id="diy-mode" class="resource-kind" hidden></span></div>
             <select id="diy-agent"><option>Loading agents...</option></select>
             <p id="diy-capability" class="diy-capability"></p>
             <div id="diy-hint" class="diy-hint" hidden>
-              <p>This agent isn't running. Start the agents from the repository root:</p>
+              <p></p>
               <code>python -m scripts.run_diy_agents</code>
               <button id="diy-refresh" type="button">Check again</button>
             </div>
@@ -108,6 +108,6 @@
       </section>
     </main>
     <div id="toast" role="status" aria-live="polite"></div>
-    <script src="/assets/app.js?v=53"></script>
+    <script src="/assets/app.js?v=54"></script>
   </body>
 </html>
