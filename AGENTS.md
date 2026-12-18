@@ -26,7 +26,9 @@ azd env select
 
 Open <http://127.0.0.1:8000>. Existing shell environment variables override values loaded from `azd`.
 
-The local portal and agents don't need the deployed `web` Container App. To provision only what they need, skipping the app, its user-assigned managed identity, and its role assignments, run `azd env set DEPLOY_WEB_APP false` before `azd provision`.
+Keep `DEPLOY_WEB_APP=true` for private PDF ingestion. `azd env set DEPLOY_WEB_APP false` skips the portal, identity and Express environment and runs `scripts.preingest` locally. This does not open storage: local ingestion and local PDF browsing require an authorized Blob network path.
+
+Use `az login` and `azd auth login` with the same subscription and install `az extension add --name containerapp`. The `postprovision` hook runs `scripts.run_ingestion`, builds an allowlisted context in ACR and deploys `infra/ingestion.bicep` with the portal's managed identity. It has Blob Data Contributor on `cocoarynth`, including for the portal. Keep the storage-only perimeter enforced and public network access disabled. For migration, set `INGESTION_CHECK_ONLY=true` before provisioning. After checking portal and indexer access, unset it and run `azd hooks run postprovision`. A full run rebuilds the index, not just changed PDFs. Never trigger sync on app startup.
 
 For a clean restart, stop every listener on the development port before starting Uvicorn again:
 

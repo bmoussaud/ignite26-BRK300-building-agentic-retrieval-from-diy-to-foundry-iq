@@ -177,11 +177,11 @@ hooks:
   postprovision:
     windows:
       shell: pwsh
-      run: uv run --with-requirements app/requirements.txt python -m scripts.preingest
+      run: uv run --no-project --python 3.12 --with-requirements app/requirements.txt python -m scripts.run_ingestion
       interactive: true
       continueOnError: false
     posix:
       shell: sh
-      run: uv run --with-requirements app/requirements.txt python -m scripts.preingest
+      run: uv run --no-project --python 3.12 --with-requirements app/requirements.txt python -m scripts.run_ingestion
       interactive: true
       continueOnError: false

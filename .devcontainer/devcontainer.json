@@ -3,6 +3,9 @@
     "build": {
         "dockerfile": "Dockerfile"
     },
+    "features": {
+        "ghcr.io/devcontainers/features/azure-cli:1": {}
+    },
     "remoteUser": "vscode",
     "postCreateCommand": "bash .devcontainer/setup.sh",
     "forwardPorts": [8000],

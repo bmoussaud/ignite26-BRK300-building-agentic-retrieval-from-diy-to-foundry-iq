@@ -1,6 +1,8 @@
 import hashlib
 import os
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -29,6 +31,7 @@ VECTOR_PROFILE = "vector-search-profile"
 EMBEDDING_DIMENSIONS = 3072
 INDEXER_POLL_SECONDS = 10
 INDEXER_TIMEOUT = timedelta(minutes=30)
+EXPECTED_PDF_COUNT = 55
 
 
 @dataclass(frozen=True)
@@ -290,17 +293,27 @@ def build_indexer_payloads(
     }
 
 
-def sync_blob_corpus(container: ContainerClient, corpus_dir: Path) -> dict[str, list[str]]:
+def corpus_manifest(directory: Path) -> tuple[list[Path], str]:
+    pdfs = sorted(directory.rglob("*.pdf"), key=lambda path: path.name)
+    if len(pdfs) != EXPECTED_PDF_COUNT or len({pdf.name for pdf in pdfs}) != len(pdfs):
+        raise ValueError(f"Expected {EXPECTED_PDF_COUNT} Cocoarynth PDFs with unique file names.")
+    digest = hashlib.sha256()
+    for pdf in pdfs:
+        if pdf.is_symlink() or not pdf.is_file():
+            raise ValueError(f"Expected a regular PDF file: {pdf}")
+        digest.update(pdf.name.encode() + b"\0" + hashlib.sha256(pdf.read_bytes()).digest())
+    return pdfs, digest.hexdigest()
+
+
+def sync_blob_corpus(
+    container: ContainerClient, corpus_dir: Path, *, before_write: Callable[[], None] | None = None
+) -> dict[str, list[str]]:
     # Blob names are file names without folders; every PDF name is unique across the folders.
     pdfs = {pdf.name: pdf for pdf in sorted(corpus_dir.rglob("*.pdf"))}
     if not pdfs:
         raise RuntimeError(f"No PDFs found in {corpus_dir}.")
 
     existing = {blob.name: blob for blob in container.list_blobs(include=["metadata"])}
-    deleted = sorted(set(existing) - set(pdfs))
-    for name in deleted:
-        container.delete_blob(name)
-
     uploaded: list[str] = []
     skipped: list[str] = []
     for name, pdf_path in pdfs.items():
@@ -309,8 +322,15 @@ def sync_blob_corpus(container: ContainerClient, corpus_dir: Path) -> dict[str, 
         if name in existing and (existing[name].metadata or {}).get("sha256") == digest:
             skipped.append(name)
             continue
+        if before_write:
+            before_write()
         container.upload_blob(name=name, data=content, overwrite=True, metadata={"sha256": digest})
         uploaded.append(name)
+    deleted = sorted(name for name in existing if name.endswith(".pdf") and name not in pdfs)
+    for name in deleted:
+        if before_write:
+            before_write()
+        container.delete_blob(name)
     return {"uploaded": uploaded, "skipped": skipped, "deleted": deleted}
 
 
@@ -401,19 +421,33 @@ def ingest_corpus(
     corpus: CorpusSpec = COCOARYNTH_CORPUS,
 ) -> dict[str, Any]:
     files = sync_blob_corpus(container, corpus.directory)
-    service.index_client.create_or_update_index(build_index(service.settings, corpus.index_name))
-    removed_chunks = clear_index_documents(service, corpus.index_name)
+    return {**files, **index_corpus(service, storage_resource_id, foundry_endpoint, corpus)}
 
+
+def index_corpus(
+    service: FoundryIqService,
+    storage_resource_id: str,
+    foundry_endpoint: str,
+    corpus: CorpusSpec = COCOARYNTH_CORPUS,
+) -> dict[str, int]:
     pipeline = build_indexer_payloads(service.settings, storage_resource_id, foundry_endpoint, corpus)
+    indexer_name = pipeline["indexers"][0]
     indexer_client = SearchIndexerClient(service.settings.search_endpoint, service.credential)
     try:
+        try:
+            last_run = indexer_client.get_indexer_status(indexer_name).last_result
+        except ResourceNotFoundError:
+            last_run = None
+        if last_run and last_run.status == "inProgress":
+            raise RuntimeError(f"Indexer '{indexer_name}' is already running. Index unchanged.")
+        service.index_client.create_or_update_index(build_index(service.settings, corpus.index_name))
+        removed_chunks = clear_index_documents(service, corpus.index_name)
         for collection, (name, payload) in pipeline.items():
             put_preview_resource(indexer_client, service.settings.search_endpoint, collection, name, payload)
-        indexer_name = pipeline["indexers"][0]
         indexed_items = run_indexer_and_wait(indexer_client, indexer_name)
     finally:
         indexer_client.close()
-    return {**files, "removedChunks": removed_chunks, "indexedItems": indexed_items}
+    return {"removedChunks": removed_chunks, "indexedItems": indexed_items}
 
 
 def ingest_corpora(
@@ -447,7 +481,8 @@ def ingest_with_retry(operation: Any, attempts: int = 30, delay_seconds: int = 1
     raise RuntimeError("Ingestion retry loop completed unexpectedly.")
 
 
-def main() -> None:
+@contextmanager
+def ingestion_service() -> Iterator[FoundryIqService]:
     settings = Settings(
         search_endpoint=os.environ["FOUNDRY_IQ_SEARCH_ENDPOINT"].rstrip("/"),
         openai_endpoint=os.environ["AZURE_OPENAI_ENDPOINT"].rstrip("/"),
@@ -456,19 +491,25 @@ def main() -> None:
         chat_deployment=os.getenv("AZURE_OPENAI_CHAT_DEPLOYMENT", "gpt-5.5"),
         chat_model=os.getenv("AZURE_OPENAI_CHAT_MODEL", "gpt-5.5"),
         managed_identity_client_id=None,
+        storage_account_name=os.environ["AZURE_STORAGE_ACCOUNT_NAME"],
+        content_understanding_deployment=os.getenv("AZURE_CONTENT_UNDERSTANDING_DEPLOYMENT", "gpt-5.5"),
+        content_understanding_model=os.getenv("AZURE_CONTENT_UNDERSTANDING_MODEL", "gpt-5.5"),
     )
-    credential = AzureDeveloperCliCredential()
-    service = FoundryIqService(settings, credential)
-    blob_service = BlobServiceClient(
-        account_url=f"https://{os.environ['AZURE_STORAGE_ACCOUNT_NAME']}.blob.core.windows.net",
-        credential=credential,
-    )
-    try:
-        print(f"Starting ingestion with retry {os.environ["AZURE_STORAGE_ACCOUNT_ID"]} with {os.environ["AZURE_AI_FOUNDRY_ENDPOINT"].rstrip("/")}")
+    with AzureDeveloperCliCredential() as credential:
+        service = FoundryIqService(settings, credential)
+        try:
+            yield service
+        finally:
+            service.blob_service.close()
+            service.index_client.close()
+
+
+def main() -> None:
+    with ingestion_service() as service:
         result = ingest_with_retry(
             lambda: ingest_corpora(
                 service,
-                blob_service,
+                service.blob_service,
                 os.environ["AZURE_STORAGE_ACCOUNT_ID"],
                 os.environ["AZURE_AI_FOUNDRY_ENDPOINT"].rstrip("/"),
             )
@@ -478,10 +519,6 @@ def main() -> None:
             f"{len(result['skipped'])} unchanged, {len(result['deleted'])} deleted, "
             f"{result['indexedItems']} documents processed."
         )
-    finally:
-        blob_service.close()
-        service.index_client.close()
-        credential.close()
 
 
 if __name__ == "__main__":

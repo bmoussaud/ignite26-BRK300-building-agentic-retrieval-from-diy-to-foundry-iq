@@ -31,6 +31,7 @@ This repository contains everything shown in the session:
     ```
 
 - [Python 3.12 or later](https://www.python.org/downloads/)
+- [Azure CLI](https://learn.microsoft.com/cli/azure/install-azure-cli) with the `containerapp` extension (`az extension add --name containerapp`)
 - [uv](https://docs.astral.sh/uv/getting-started/installation/)
 - [Git](https://git-scm.com/downloads)
 
@@ -43,17 +44,19 @@ The portal runs on [Azure Container Apps Express](https://learn.microsoft.com/en
 
 With Docker and the [Dev Containers extension](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers), open a fresh clone in VS Code and run **Dev Containers: Reopen in Container**. Use a separate clone if you already have host `.venv` folders: the container creates Linux environments in the same locations.
 
-The container includes Python 3.12, Git, `uv`, `azd` with `azure.ai.agents`, the portal and all seven agent environments, and Playwright Chromium. Both `pip` and `uv` use the [Microsoft Package Feed Proxy](https://packagefeedproxy.microsoft.io/pypi/simple), including for the `postprovision` hook. The proxy must be reachable from Docker.
+The container includes Python 3.12, Git, `uv`, Azure CLI with `containerapp`, `azd` with `azure.ai.agents`, the portal and all seven agent environments, and Playwright Chromium. Both `pip` and `uv` use the [Microsoft Package Feed Proxy](https://packagefeedproxy.microsoft.io/pypi/simple), including for the `postprovision` hook. The proxy must be reachable from Docker.
 
 Wait for setup to finish, then run step 2 in the container terminal. Nothing is provisioned automatically. Skip step 3 and the `uv venv && uv pip install uv` line in step 4. The portal port (8000) is forwarded to your host.
 
 #### Steps
 
 1. Clone this repository and open it in a terminal.
-2. Sign in and provision the Azure resources. The `postprovision` hook runs `scripts/preingest.py`, which uploads the Cocoarynth PDFs, ingests them into the `cocoarynth-all-index` index, and creates the `cocoarynth-kb-all` knowledge base:
+2. Sign in to both CLIs and select the same subscription. The provisioner needs permission to assign roles, run ACR builds and deploy and remove Container Apps. The `postprovision` hook runs `scripts/run_ingestion.py` to synchronize the PDFs in Azure, rebuild `cocoarynth-all-index` and create `cocoarynth-kb-all`:
 
     ```shell
     azd auth login
+    az login
+    az account set --subscription <subscription-id>
     azd up
     ```
 
@@ -92,6 +95,14 @@ Wait for setup to finish, then run step 2 in the container terminal. Nothing is 
     ```
 
 The Foundry IQ agents call knowledge bases that use Microsoft Retriever 1, which needs a search service in a supported region with paid Knowledge Retrieval. The infrastructure creates a Serverless search service in West Central US by default, separate from the models' region; to use another region or a dedicated tier, run `azd env set AZURE_SEARCH_LOCATION <region>` or `azd env set AZURE_SEARCH_SKU standard` before `azd provision`. To point them at your own service and knowledge base, set `FOUNDRY_IQ_KB_ENDPOINT`, `FOUNDRY_IQ_KB_API_KEY`, and `FOUNDRY_IQ_KNOWLEDGE_BASE` before starting the agents. See [AGENTS.md](AGENTS.md) for details and for running the tests.
+
+### Private PDF ingestion
+
+With `DEPLOY_WEB_APP=true` (default), the hook sends only the required Python files, Dockerfile and 55 PDFs to an ACR remote build. A temporary app in the portal's Express environment accepts a short-lived bearer token to sync just the embedded PDFs. The hook removes that app before running the Foundry IQ indexer from your terminal. The tagged image, including the PDFs, remains in the private registry. No local Docker engine or workstation access to Blob is needed.
+
+Blob public network access is **Disabled**. An enforced Network Security Perimeter admits managed identities from the subscription over the public HTTPS endpoint, not a private IP. RBAC still applies. For this demo the portal and uploader share an identity, so the portal can also write and delete files in `cocoarynth`. The public portal still serves the PDFs through its proxy. A local portal or `DEPLOY_WEB_APP=false` ingestion needs a separately authorized network path for direct Blob operations.
+
+When migrating an existing environment, first run `azd provision` with `INGESTION_CHECK_ONLY=true` in the shell. This tests the temporary app with a disposable non-PDF blob and checks Foundry IQ read access without rebuilding. Verify a PDF in the deployed portal and check the existing indexer's Blob access and image projections before continuing. Unset the flag and run `azd hooks run postprovision` to synchronize and rebuild without redeploying the agents. A full run removes obsolete PDFs and rebuilds the demo index even when all 55 PDFs are unchanged.
 
 ### Portal agent mode
 

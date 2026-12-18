@@ -11,6 +11,7 @@ param kbAgentPrincipalIds string[] = []
 param routerPrincipalId string = ''
 @description('Deploy the portal as a Container App, with its user-assigned identity. Local demos don\'t need it.')
 param deployWebApp bool = true
+param webImage string = ''
 
 param chatDeployment object = {
   name: 'gpt-5.5'
@@ -45,7 +46,7 @@ var searchServiceContributorRoleId = '7ca78c08-252a-4471-8644-bb5ff32d4ba0'
 var searchIndexDataContributorRoleId = '8ebe5a00-799e-43f5-93ac-243d3dce84a7'
 var cognitiveServicesUserRoleId = 'a97b65f3-24c7-4388-baec-2e87135dc908'
 var acrPullRoleId = '7f951dda-4ed3-4680-a7ca-43fe172d538d'
-var storageBlobDataContributorRoleId = 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'
+var storageBlobDataOwnerRoleId = 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'
 var storageBlobDataReaderRoleId = '2a2b9908-6ea1-4ae2-8e65-a410df84e7d1'
 var azureAiUserRoleId = '53ca6127-db72-4b80-b1b0-d745d6d5456d'
 var azureAiProjectManagerRoleId = 'eadc314b-1a2d-4efa-be10-5d325db5065e'
@@ -254,7 +255,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2025-01-01' = {
     allowBlobPublicAccess: false
     allowSharedKeyAccess: false
     minimumTlsVersion: 'TLS1_2'
-    publicNetworkAccess: 'Enabled'
+    publicNetworkAccess: 'Disabled'
   }
 }
 
@@ -341,20 +342,20 @@ resource searchModelUser 'Microsoft.Authorization/roleAssignments@2022-04-01' = 
 
 resource searchStorageBlobContributor 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: storage
-  name: guid(storage.id, search.id, storageBlobDataContributorRoleId)
+  name: guid(storage.id, search.id, storageBlobDataOwnerRoleId)
   properties: {
     principalId: search.identity.principalId
     principalType: 'ServicePrincipal'
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataContributorRoleId)
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataOwnerRoleId)
   }
 }
 
 resource provisionerStorageBlobContributor 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: storage
-  name: guid(storage.id, principalId, storageBlobDataContributorRoleId)
+  name: guid(storage.id, principalId, storageBlobDataOwnerRoleId)
   properties: {
     principalId: principalId
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataContributorRoleId)
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataOwnerRoleId)
   }
 }
 
@@ -366,6 +367,19 @@ resource appStorageBlobReader 'Microsoft.Authorization/roleAssignments@2022-04-0
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', storageBlobDataReaderRoleId)
   }
+}
+
+module storageAccess './storage-access.bicep' = {
+  name: 'storage-access'
+  params: {
+    environmentName: environmentName
+    location: location
+    deployWebApp: deployWebApp
+  }
+  dependsOn: [
+    blobService::cocoarynthContainer
+    appIdentity
+  ]
 }
 
 resource appRegistryPull 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (deployWebApp) {
@@ -411,7 +425,7 @@ resource web 'Microsoft.App/containerApps@2026-07-01' = if (deployWebApp) {
       containers: [
         {
           name: 'web'
-          image: 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest'
+          image: empty(webImage) ? 'mcr.microsoft.com/azuredocs/containerapps-helloworld:latest' : webImage
           resources: {
             cpu: json('0.5')
             memory: '1Gi'
@@ -473,7 +487,7 @@ resource web 'Microsoft.App/containerApps@2026-07-01' = if (deployWebApp) {
         }
       ]
       scale: {
-        minReplicas: 1
+        minReplicas: 0
         maxReplicas: 4
         rules: [
           {
@@ -499,6 +513,10 @@ resource web 'Microsoft.App/containerApps@2026-07-01' = if (deployWebApp) {
 }
 
 output containerAppName string = deployWebApp ? web!.name : ''
+output containerEnvironmentId string = deployWebApp ? containerEnvironment.id : ''
+output containerRegistryName string = registry.name
+output appIdentityId string = deployWebApp ? appIdentity.id : ''
+output appIdentityClientId string = deployWebApp ? appIdentity!.properties.clientId : ''
 output containerRegistryEndpoint string = registry.properties.loginServer
 output searchEndpoint string = 'https://${search.name}.search.windows.net'
 output openAiEndpoint string = 'https://${aiAccount.name}.openai.azure.com'

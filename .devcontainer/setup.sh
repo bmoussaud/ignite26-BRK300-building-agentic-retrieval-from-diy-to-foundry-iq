@@ -2,6 +2,7 @@
 set -euo pipefail
 
 azd extension install azure.ai.agents --no-prompt
+az extension add --name containerapp --upgrade
 python -m venv .venv
 uv pip install --python .venv/bin/python -r requirements-dev.txt
 .venv/bin/python -m playwright install --with-deps chromium

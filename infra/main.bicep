@@ -31,6 +31,7 @@ param routerPrincipalId string = ''
 
 @description('Deploy the portal as a Container App. Set DEPLOY_WEB_APP=false to provision only what the local demos need.')
 param deployWebApp bool = true
+param webImage string = ''
 
 var tags = {
   'azd-env-name': environmentName
@@ -54,6 +55,7 @@ module resources './resources.bicep' = {
     searchSku: searchSku
     searchLocation: searchLocation
     deployWebApp: deployWebApp
+    webImage: webImage
     tags: tags
   }
 }
@@ -61,6 +63,10 @@ module resources './resources.bicep' = {
 output AZURE_RESOURCE_GROUP string = resourceGroup.name
 output AZURE_LOCATION string = location
 output AZURE_CONTAINER_APP_NAME string = resources.outputs.containerAppName
+output AZURE_CONTAINER_ENVIRONMENT_ID string = resources.outputs.containerEnvironmentId
+output AZURE_CONTAINER_REGISTRY_NAME string = resources.outputs.containerRegistryName
+output AZURE_APP_IDENTITY_ID string = resources.outputs.appIdentityId
+output AZURE_APP_IDENTITY_CLIENT_ID string = resources.outputs.appIdentityClientId
 output AZURE_CONTAINER_REGISTRY_ENDPOINT string = resources.outputs.containerRegistryEndpoint
 output FOUNDRY_IQ_SEARCH_ENDPOINT string = resources.outputs.searchEndpoint
 output AZURE_OPENAI_ENDPOINT string = resources.outputs.openAiEndpoint
