@@ -1,6 +1,6 @@
 import os
 import time
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from .agent_clients import FoundryAgentClient, FoundryAgentError, LocalAgentClient
 from .config import Settings, is_running_in_production
 from .diy_agents import (
     DEMOS,
@@ -61,13 +62,20 @@ async def lifespan(app: FastAPI):
         if is_running_in_production()
         else AzureDeveloperCliCredential()
     )
-    app.state.settings = settings
-    app.state.credential = credential
-    app.state.service = FoundryIqService(settings, credential)
-    yield
-    app.state.service.index_client.close()
-    app.state.service.blob_service.close()
-    credential.close()
+    with ExitStack() as stack:
+        stack.callback(credential.close)
+        app.state.settings = settings
+        app.state.credential = credential
+        app.state.service = FoundryIqService(settings, credential)
+        stack.callback(app.state.service.blob_service.close)
+        stack.callback(app.state.service.index_client.close)
+        if settings.agent_mode == "foundry":
+            client = FoundryAgentClient(settings.project_endpoint, credential)
+            stack.callback(client.project.close)
+            app.state.agent_client = client
+        else:
+            app.state.agent_client = LocalAgentClient()
+        yield
 
 
 app = FastAPI(title="Agentic retrieval explorer", lifespan=lifespan)
@@ -100,8 +108,9 @@ async def diy_agent_unavailable(_: Request, error: DiyAgentUnavailableError) -> 
     )
 
 
+@app.exception_handler(FoundryAgentError)
 @app.exception_handler(DiyAgentFailedError)
-async def diy_agent_failed(_: Request, error: DiyAgentFailedError) -> JSONResponse:
+async def diy_agent_failed(_: Request, error: DiyAgentFailedError | FoundryAgentError) -> JSONResponse:
     return JSONResponse(status_code=502, content={"detail": str(error)})
 
 
@@ -198,17 +207,21 @@ async def retrieve(payload: RetrievalRequest, request: Request) -> dict[str, Any
 
 
 @app.get("/api/diy/agents")
-async def diy_agents(response: Response) -> dict[str, Any]:
+async def diy_agents(request: Request, response: Response) -> dict[str, Any]:
     response.headers["Cache-Control"] = "no-store"
-    return {"steps": await list_diy_steps(), "demos": [asdict(demo) for demo in DEMOS]}
+    return {
+        "mode": request.app.state.settings.agent_mode,
+        "steps": await list_diy_steps(request.app.state.agent_client),
+        "demos": [asdict(demo) for demo in DEMOS],
+    }
 
 
 @app.post("/api/diy/ask")
-async def diy_ask(payload: DiyAskRequest) -> dict[str, Any]:
+async def diy_ask(payload: DiyAskRequest, request: Request) -> dict[str, Any]:
     step = DIY_STEPS_BY_NAME.get(payload.step)
     if step is None:
         raise HTTPException(status_code=404, detail=f"Unknown DIY step: {payload.step}")
-    return await ask_diy_agent(step, payload.question)
+    return await ask_diy_agent(request.app.state.agent_client, step, payload.question)
 
 
 def find_cited_document(service: FoundryIqService, name: str) -> bytes:

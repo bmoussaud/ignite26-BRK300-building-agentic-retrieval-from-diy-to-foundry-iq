@@ -26,7 +26,9 @@ azd env select
 
 Open <http://127.0.0.1:8000>. Existing shell environment variables override values loaded from `azd`.
 
-The local portal and agents don't need the deployed `web` Container App. To provision only what they need, skipping the app, its user-assigned managed identity, and its role assignments, run `azd env set DEPLOY_WEB_APP false` before `azd provision`.
+Keep `DEPLOY_WEB_APP=true` for private PDF ingestion. `azd env set DEPLOY_WEB_APP false` skips the portal, identity and Express environment and runs `scripts.preingest` locally. This does not open storage: local ingestion and local PDF browsing require an authorized Blob network path.
+
+Use `az login` and `azd auth login` with the same subscription and install `az extension add --name containerapp`. The `postprovision` hook runs `scripts.run_ingestion`, builds an allowlisted context in ACR and deploys `infra/ingestion.bicep` with the portal's managed identity. It has Blob Data Contributor on `cocoarynth`, including for the portal. Keep the storage-only perimeter enforced and public network access disabled. For migration, set `INGESTION_CHECK_ONLY=true` before provisioning. After checking portal and indexer access, unset it and run `azd hooks run postprovision`. A full run rebuilds the index, not just changed PDFs. Never trigger sync on app startup.
 
 For a clean restart, stop every listener on the development port before starting Uvicorn again:
 
@@ -105,7 +107,7 @@ The portal's **DIY agentic retrieval** page (`/diy-agents`) asks any step a ques
 
 Each step listens on its own port (8091–8097), so all seven can run at once. Pass step names to start only some of them, for example `.venv/bin/python -m scripts.run_diy_agents diy-baseline diy-reflection`. The script creates a missing step `.venv`, prints only each agent's activity log, startup, and error lines, and stops every agent on Ctrl+C. The step list, ports, and example questions live in `app/diy_agents.py`; add new steps there too. Each step has one or two examples with short labels such as "Succeeds: tasting panel winner" or "Fails: Madagascar estate delay".
 
-The page has an agent dropdown, the question, and **Ask agent**. Its URL tracks the selected agent and question as `?agent=<step-name>&question=<text>`. The **Demos** page (`/demos`) links to each step's example questions. The DIY page only reaches agents running on the same machine as the portal, so it doesn't work in the deployed portal.
+The page has an agent dropdown, the question, and **Ask agent**. Its URL tracks the selected agent and question as `?agent=<step-name>&question=<text>`. The **Demos** page (`/demos`) links to each step's example questions. `DIY_AGENT_MODE=auto` uses local agents in development and Foundry hosted agents in Container Apps. Set `DIY_AGENT_MODE=foundry` locally to invoke deployed agents using `AZURE_AI_PROJECT_ENDPOINT` and the azd identity, or `local` to force local agents. See [portal agent mode](README.md#portal-agent-mode) for permissions.
 
 The Foundry IQ agents are the same agent as the DIY steps, but `search_knowledge` makes one call to Foundry IQ:
 

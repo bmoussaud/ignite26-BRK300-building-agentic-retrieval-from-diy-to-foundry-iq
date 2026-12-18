@@ -11,6 +11,23 @@
     "principalId": {
       "value": "${AZURE_PRINCIPAL_ID}"
     },
+    "indexAgentPrincipalIds": {
+      "value": [
+        "${AGENT_DIY_BASELINE_INSTANCE_IDENTITY_PRINCIPAL_ID}",
+        "${AGENT_DIY_QUERY_PLANNING_INSTANCE_IDENTITY_PRINCIPAL_ID}",
+        "${AGENT_DIY_REFLECTION_INSTANCE_IDENTITY_PRINCIPAL_ID}",
+        "${AGENT_FOUNDRY_IQ_MR1_SEARCH_INSTANCE_IDENTITY_PRINCIPAL_ID}"
+      ]
+    },
+    "kbAgentPrincipalIds": {
+      "value": [
+        "${AGENT_FOUNDRY_IQ_MR1_KB_INSTANCE_IDENTITY_PRINCIPAL_ID}",
+        "${AGENT_FOUNDRY_IQ_AUTO_INSTANCE_IDENTITY_PRINCIPAL_ID}"
+      ]
+    },
+    "routerPrincipalId": {
+      "value": "${AGENT_DIY_COMPLEXITY_ROUTING_INSTANCE_IDENTITY_PRINCIPAL_ID}"
+    },
     "searchSku": {
       "value": "${AZURE_SEARCH_SKU=serverless}"
     },
@@ -19,6 +36,9 @@
     },
     "deployWebApp": {
       "value": "${DEPLOY_WEB_APP=true}"
+    },
+    "webImage": {
+      "value": "${SERVICE_WEB_IMAGE_NAME}"
     }
   }
 }

@@ -100,6 +100,15 @@ class IngestCorpusTests(unittest.TestCase):
         self.assertEqual(pipeline["datasources"][1]["container"]["name"], "cocoarynth")
         self.assertEqual(pipeline["indexers"][1]["targetIndexName"], "cocoarynth-all-index")
 
+    def test_failed_upload_keeps_stale_pdfs(self) -> None:
+        container = Mock()
+        container.list_blobs.return_value = [SimpleNamespace(name="previous.pdf", metadata={})]
+        container.upload_blob.side_effect = TimeoutError
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / "new.pdf").write_bytes(b"new")
+            with self.assertRaises(TimeoutError):
+                sync_blob_corpus(container, Path(directory))
+        container.delete_blob.assert_not_called()
 
     @patch("scripts.preingest.wait_for_indexer", return_value=12)
     @patch("scripts.preingest.put_preview_resource")

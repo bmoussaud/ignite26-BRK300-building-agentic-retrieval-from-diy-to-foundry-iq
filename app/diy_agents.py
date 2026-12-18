@@ -1,11 +1,10 @@
-import asyncio
 import json
-import os
 import time
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import httpx2
+if TYPE_CHECKING:
+    from .agent_clients import AgentClient
 
 
 @dataclass(frozen=True)
@@ -131,7 +130,6 @@ DEMOS = (
     _demo("Foundry IQ Auto: multi-hop question", "foundry-iq-auto", MADAGASCAR_ESTATE),
     _demo("Foundry IQ Auto: compound question", "foundry-iq-auto", MADAGASCAR_PANEL),
 )
-AGENT_TIMEOUT_SECONDS = 240
 
 
 class DiyAgentFailedError(Exception):
@@ -148,22 +146,9 @@ class DiyAgentUnavailableError(Exception):
         self.step = step
 
 
-def agent_url(step: DiyStep) -> str:
-    return f"{os.getenv('DIY_AGENT_HOST', 'http://127.0.0.1').rstrip('/')}:{step.port}"
-
-
-async def is_running(client: httpx2.AsyncClient, step: DiyStep) -> bool:
-    try:
-        response = await client.get(f"{agent_url(step)}/readiness", timeout=1.5)
-    except httpx2.HTTPError:
-        return False
-    return response.status_code == 200
-
-
-async def list_steps() -> list[dict[str, Any]]:
-    async with httpx2.AsyncClient() as client:
-        running = await asyncio.gather(*(is_running(client, step) for step in DIY_STEPS))
-    return [{**asdict(step), "running": is_up} for step, is_up in zip(DIY_STEPS, running)]
+async def list_steps(client: "AgentClient") -> list[dict[str, Any]]:
+    running = await client.running_steps()
+    return [{**asdict(step), "running": step.name in running} for step in DIY_STEPS]
 
 
 def _parse_json(text: Any) -> Any:
@@ -215,16 +200,10 @@ def summarize_response(response: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def ask(step: DiyStep, question: str) -> dict[str, Any]:
+async def ask(client: "AgentClient", step: DiyStep, question: str) -> dict[str, Any]:
     started_at_ms = round(time.time() * 1000)
     started = time.perf_counter()
-    async with httpx2.AsyncClient(timeout=AGENT_TIMEOUT_SECONDS) as client:
-        try:
-            response = await client.post(f"{agent_url(step)}/responses", json={"input": question})
-        except httpx2.ConnectError as error:
-            raise DiyAgentUnavailableError(step) from error
-    response.raise_for_status()
-    payload = response.json()
+    payload = await client.invoke(step, question)
     if payload.get("status") == "failed":
         raise DiyAgentFailedError(step, (payload.get("error") or {}).get("message") or "no error message")
     summary = summarize_response(payload)

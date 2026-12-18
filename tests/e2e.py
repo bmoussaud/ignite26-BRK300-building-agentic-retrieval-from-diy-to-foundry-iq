@@ -170,6 +170,7 @@ CONFIGURATION = {
 }
 
 DIY_AGENTS = {
+    "mode": "local",
     "steps": [
         {
             "name": "diy-baseline",
@@ -619,6 +620,7 @@ def test_inventory_error_is_visible(page: Page, live_server_url: str, live_smoke
     expect(page.locator("#toast")).to_have_class(re.compile(r"\bshow\b"))
 
 
+@pytest.mark.browser_context_args(locale="en-US")
 def test_diy_agents_page_shows_answer_and_activity_log(
     page: Page, live_server_url: str, live_smoke: bool
 ) -> None:
@@ -641,6 +643,7 @@ def test_diy_agents_page_shows_answer_and_activity_log(
     expect(page).to_have_title("1 · Baseline · Succeeds: tasting panel winner")
     expect(page.locator("#diy-hint")).to_be_visible()
     expect(page.locator("#diy-hint")).to_contain_text("python -m scripts.run_diy_agents")
+    expect(page.locator("#diy-mode")).to_have_text("Local · port 8091")
     question = page.locator("#diy-question")
     expect(question).to_have_value("Which origin won the tasting panel?")
     expect(page.locator("#diy-example")).to_have_count(0)
@@ -770,6 +773,22 @@ def test_demos_page_links_each_example_in_a_new_tab(page: Page, live_server_url:
     expect(links.nth(0)).to_have_attribute(
         "href", "/diy-agents?agent=diy-reflection&question=A+Pantry+Lane+customer+asked+which+farms+grew+the+cacao.&run=1"
     )
+
+
+def test_hosted_agent_status_replaces_local_instructions(page: Page, live_server_url: str, live_smoke: bool) -> None:
+    if live_smoke:
+        pytest.skip("Requires mocked deployment status.")
+    page.route(
+        re.compile(r".*/api/diy/agents$"),
+        lambda route: json_response(route, {**DIY_AGENTS, "mode": "foundry"}),
+    )
+    page.goto(f"{live_server_url}diy-agents")
+    expect(page.locator("#diy-mode")).to_have_text("Foundry · diy-baseline")
+    expect(page.locator("#diy-hint")).to_contain_text("No active deployment")
+    expect(page.locator("#diy-hint code")).to_be_hidden()
+    page.locator("#diy-agent").select_option("diy-reflection")
+    expect(page.locator("#diy-mode")).to_have_text("Foundry · diy-reflection")
+    expect(page.locator("#diy-hint")).to_be_hidden()
 
 
 def test_diy_agent_error_is_visible(page: Page, live_server_url: str, live_smoke: bool) -> None:
